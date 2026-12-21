@@ -33,56 +33,126 @@ button:disabled{opacity:.5;cursor:default}
 .error{color:var(--err)}
 footer{margin:20px 0}
 @media(max-width:780px){.workspace{grid-template-columns:1fr}main{margin-top:16px}section{padding:16px}h1{margin-top:24px}textarea{min-height:135px}}
-#time{font-size:clamp(42px,7vw,76px);font-weight:700;line-height:1;letter-spacing:-.06em;color:var(--accent)}
-#track{display:flex;gap:2px;height:28px;margin:22px 0 10px;border-radius:6px;overflow:hidden;background:var(--bg)}
+#time{font-size:clamp(42px,7vw,76px);font-weight:700;line-height:1;letter-spacing:-.05em;color:var(--accent);overflow-wrap:anywhere}
+#time.timed{font-size:clamp(24px,4vw,42px)}
+#track{display:flex;gap:0;height:28px;margin:22px 0 10px;border-radius:6px;overflow:hidden;background:var(--bg)}
 #track span{background:#a993ff}
 #track span:nth-child(3n+2){background:#79d9d4}
 #track span:nth-child(3n){background:#f8bd78}
-#list{max-height:440px;overflow:auto}
+#track .pause{background:transparent}
+#list{white-space:pre-wrap;max-height:440px;overflow:auto}
 article{display:grid;grid-template-columns:96px 1fr;gap:14px;padding:16px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 time{font:600 14px/1.6 monospace;color:#c7bcff}
 #summary{font-variant-numeric:tabular-nums}
 textarea{min-height:245px}
 @media(max-width:420px){article{grid-template-columns:72px 1fr}time{font-size:12px}}
+[hidden]{display:none!important}
+select{width:100%;font:inherit;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:11px;margin:6px 0 14px}
+#modeLabel{margin-top:18px}
+#file{font-size:14px}
+#pauseField{grid-column:1/-1}
+#summary{overflow-wrap:anywhere}
+#controls{display:flex;gap:8px;flex-wrap:wrap}
 </style>
 <main>
 <header><div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#d5ff76"/><path d="M10 10h20M10 30h20M16 14l10 6-10 6Z" stroke="#171522" stroke-width="2.5" fill="#171522"/></svg>Shorts Cue</div><span class="tag">SCRIPT / TIMELINE</span></header>
 <h1>Will it fit in a Short?</h1>
-<p>Plan your voiceover and draft subtitle timings before recording.</p>
+<p>Plan a voiceover or fix subtitle timing. Everything runs on your device.</p>
 <div class="workspace">
 <section>
-<div class="row"><h2>Narration</h2><button id="demo">Try example</button></div>
+<div class="row"><h2>Source</h2><button id="demo">Try example</button></div>
+<label id="modeLabel">Workflow
+<select id="mode">
+  <option value="script">Plan from script</option>
+  <option value="srt">Adjust existing SRT</option>
+</select>
+</label>
 <div class="fields">
-<label>Words / minute<input id="pace" type="number" min="40" max="300" value="150"></label>
+<label id="paceField">Words / minute<input id="pace" type="number" min="40" max="300" value="150"></label>
+<label id="shiftField" hidden>Shift (ms)<input id="shift" type="number" step="1" value="0"></label>
 <label>Target (sec)<input id="target" type="number" min="1" max="3600" value="58"></label>
+<label id="pauseField">Pause between captions (ms)
+<input id="pause" type="number" min="0" max="60000" step="1" value="0">
+</label>
 </div>
+<div id="planning">
 <label>One caption per line<textarea id="script" placeholder="Taare timtimate kyun hain?&#10;Jawaab hawa mein hai." maxlength="40000"></textarea></label>
-<small>Use short lines. Cut and paste a line to move the scene. Blank lines are skipped.</small>
+<small>Use short lines. Cut and paste a line to move the scene. Blank lines are skipped. Try a 300 ms pause for a short breath.</small>
+</div>
+<div id="timed" hidden>
+<label>Open a UTF-8 SRT file<input id="file" type="file" accept=".srt"></label>
+<label>Or paste and edit subtitles<textarea id="subtitles" spellcheck="false"></textarea></label>
+<small>A shift of 500 ms delays every cue by half a second. Use −500 to show it earlier. Overlapping or negative times block export.</small>
+</div>
 </section>
 <section>
-<div class="row"><h2>Estimated runtime</h2><button class="primary" id="save" disabled>Download SRT</button></div>
+<div class="row"><h2 id="heading">Estimated runtime</h2><div id="controls">
+<button class="primary" id="save" disabled>Download SRT</button>
+<button id="vtt" disabled>WebVTT</button></div></div>
 <div id="track" aria-hidden="true"></div>
 <div class="row"><span id="time"></span><small id="summary"></small></div>
 <output id="status" aria-live="polite"></output>
 <div id="list"></div>
 </section>
 </div>
-<footer>Timings assume a steady speaking pace. Adjust the SRT to your recording. Your script stays in this tab and clears on reload.</footer>
+<footer>Check timings against the recording. Download your edits before reloading. No files are uploaded.</footer>
 </main>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
-function plan(raw, pace, target) {
+function plan(raw, pace, target, pause = 0) {
   if (!Number.isInteger(pace) || pace < 40 || pace > 300 ||
       !Number.isInteger(target) || target < 1 || target > 3600) {
     throw Error('Use whole numbers. Pace 40–300 wpm, target 1–3600 seconds.');
   }
+  if (!Number.isInteger(pause) || pause < 0 || pause > 60000) {
+    throw Error('Enter a pause of 0–60000 whole milliseconds.');
+  }
   let words = 0, end = 0;
-  const cues = raw.split(/\r\n?|\n/).map(s => s.trim()).filter(Boolean).map(text => {
-    const start = end;
+  const cues = raw.split(/\r\n?|\n/).map(s => s.trim()).filter(Boolean).map((text, i) => {
+    const start = end + (i ? pause : 0);
     words += text.split(/\s+/).length;
     // Round cumulative time, so rounding errors cannot accumulate.
-    end = Math.round(words * 60000 / pace);
+    end = Math.round(words * 60000 / pace) + i * pause;
+    return {start, end, text};
+  });
+  return {cues, words, end, left:target * 1000 - end};
+}
+
+function readTime(value, number) {
+  const match = /^(\d{2,4}):([0-5]\d):([0-5]\d),(\d{3})$/.exec(value);
+  if (!match) throw Error('Cue ' + number + ' needs HH:MM:SS,mmm timestamps.');
+  const [, h, m, s, ms] = match.map(Number);
+  return ((h * 60 + m) * 60 + s) * 1000 + ms;
+}
+
+function adjustSrt(raw, shift, target) {
+  if (!Number.isInteger(shift) || Math.abs(shift) > 86400000) {
+    throw Error('Shift must be a whole number of milliseconds within one day.');
+  }
+  if (!Number.isInteger(target) || target < 1 || target > 3600) {
+    throw Error('Enter a target of 1–3600 whole seconds.');
+  }
+  let end = 0, words = 0;
+  const source = raw.replace(/\r\n?/g, '\n').trim();
+  const blocks = source ? source.split(/\n(?:[ \t]*\n)+/) : [];
+  const cues = blocks.map((block, i) => {
+    const lines = block.split('\n');
+    const number = i + 1;
+    if (/^\d+$/.test(lines[0].trim())) lines.shift();
+    const times = lines.shift()?.trim().split(/\s+-->\s+/);
+    if (times?.length !== 2 || lines.some(line => line.includes('-->'))) {
+      throw Error('Check the time range and blank lines at cue ' + number + '.');
+    }
+    const start = readTime(times[0], number) + shift;
+    const stop = readTime(times[1], number) + shift;
+    if (start < 0) throw Error('Cue ' + number + ' starts before zero. Reduce the shift.');
+    if (start < end) throw Error('Cue ' + number + ' overlaps the previous cue or is out of order.');
+    if (stop <= start) throw Error('Cue ' + number + ' must end after it starts.');
+    const text = lines.join('\n').trim();
+    if (!text) throw Error('Cue ' + number + ' has no text.');
+    words += text.split(/\s+/).length;
+    end = stop;
     return {start, end, text};
   });
   return {cues, words, end, left:target * 1000 - end};
@@ -94,13 +164,21 @@ function stamp(ms) {
 }
 function toSrt(cues) {
   return cues.map(({start,end,text},i) =>
-    [i+1, stamp(start) + ' --> ' + stamp(end), text, ''].join('\r\n')
+    [i+1, stamp(start) + ' --> ' + stamp(end), text.replace(/\n/g, '\r\n'), ''].join('\r\n')
   ).join('\r\n');
 }
-function exportSrt(cues) {
+function toVtt(cues) {
+  const time = ms => stamp(ms).replace(',', '.');
+  const plain = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return 'WEBVTT\n\n' + cues.map(({start, end, text}) =>
+    time(start) + ' --> ' + time(end) + '\n' + plain(text) + '\n'
+  ).join('\n');
+}
+
+function download(content, extension) {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([toSrt(cues)], {type:'text/plain;charset=utf-8'}));
-  link.download = 'shorts-cue.srt';
+  link.href = URL.createObjectURL(new Blob([content], {type:extension === 'vtt' ? 'text/vtt;charset=utf-8' : 'text/plain;charset=utf-8'}));
+  link.download = 'shorts-cue.' + extension;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
@@ -110,20 +188,38 @@ function render() {
   $('status').className = '';
   $('summary').textContent = '';
   $('time').textContent = '0.0s';
+  const timed = $('mode').value === 'srt';
+  $('timed').hidden = $('shiftField').hidden = !timed;
+  $('planning').hidden = $('paceField').hidden = $('pauseField').hidden = timed;
+  $('time').className = timed ? 'timed' : '';
+  $('heading').textContent = timed ? 'Last cue ends at' : 'Estimated runtime';
+  $('vtt').disabled = true;
+  $('vtt').onclick = null;
   $('save').disabled = true;
   $('save').onclick = null;
   try {
-    const {cues,words,end,left} = plan($('script').value, Number($('pace').value), Number($('target').value));
+    const target = Number($('target').value);
+    const {cues,words,end,left} = timed
+      ? adjustSrt($('subtitles').value, $('shift').valueAsNumber, target)
+      : plan($('script').value, Number($('pace').value), target, $('pause').valueAsNumber);
     $('summary').textContent = words + ' words • ' + cues.length + ' cues';
     if (!words) {
-      $('status').textContent = 'Enter your script to see each caption and start time.';
+      $('status').textContent = timed ? 'Open or paste an SRT file.' : 'Enter a script to see your captions.';
       return;
     }
-    $('time').textContent = (end / 1000).toFixed(1) + 's';
+    $('time').textContent = timed ? stamp(end) : (end / 1000).toFixed(1) + 's';
     $('status').textContent = left === 0 ? 'Right on target.' :
       (Math.abs(left) / 1000) + 's ' + (left > 0 ? 'remaining' : 'over target');
     if (left < 0) $('status').className = 'error';
+    let previous = 0;
     for (const cue of cues) {
+      if (cue.start > previous) {
+        const gap = document.createElement('span');
+        gap.className = 'pause';
+        gap.style.flexGrow = cue.start - previous;
+        $('track').append(gap);
+      }
+      previous = cue.end;
       const bar = document.createElement('span');
       bar.style.flexGrow = cue.end - cue.start;
       $('track').append(bar);
@@ -135,15 +231,41 @@ function render() {
       $('list').append(row);
     }
     $('save').disabled = false;
-    $('save').onclick = () => exportSrt(cues);
+    $('save').onclick = () => download(toSrt(cues), 'srt');
+    $('vtt').disabled = false;
+    $('vtt').onclick = () => download(toVtt(cues), 'vtt');
   } catch(e) {
     $('status').className = 'error';
     $('status').textContent = e.message;
   }
 }
+$('file').onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = '';
+  try {
+    if (file.size > 2000000) throw Error('Choose an SRT smaller than 2 MB.');
+    const text = new TextDecoder('utf-8', {fatal:true}).decode(await file.arrayBuffer());
+    if ($('subtitles').value && !confirm('Replace the current subtitles?')) return;
+    $('subtitles').value = text;
+    $('shift').value = 0;
+    render();
+  } catch (error) {
+    $('status').className = 'error';
+    $('status').textContent = 'File unchanged. Choose a UTF-8 SRT up to 2 MB.';
+  }
+};
 $('demo').onclick = () => {
+  if ($('mode').value === 'srt') {
+    if ($('subtitles').value && !confirm('Replace the current subtitles with an example?')) return;
+    $('subtitles').value = '1\n00:00:01,000 --> 00:00:03,000\nTaare timtimate kyun hain?\n\n2\n00:00:03,500 --> 00:00:06,000\nजवाब हमारी हवा में है।';
+    $('shift').value = 500;
+    render();
+    return;
+  }
   if ($('script').value.trim() && !confirm('Replace the script with an example?')) return;
   $('script').value = 'Taare timtimate kyun hain?\nजवाब हमारी हवा में है।\nHawa ki alag layers se guzarte waqt\nroshni ka raasta thoda badalta hai.\nIsliye humein taare timtimate dikhte hain.';
+  $('pause').value = 0;
   $('pace').value = 150;
   $('target').value = 15;
   render();
